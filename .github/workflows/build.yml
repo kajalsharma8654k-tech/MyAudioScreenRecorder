@@ -79,7 +79,6 @@ jobs:
               <application
                   android:allowBackup="true"
                   android:allowAudioPlaybackCapture="true"
-
                   android:label="MyAudioPopup"
                   android:theme="@android:style/Theme.Material.Light.DarkActionBar">
                   <activity
@@ -110,6 +109,7 @@ jobs:
           import android.graphics.Color;
           import android.media.projection.MediaProjectionManager;
           import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
           import android.provider.OpenableColumns;
           import android.provider.Settings;
@@ -179,6 +179,9 @@ jobs:
                           requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 102);
                           return;
                       }
+                      if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 104);
+                      }
                       MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
                       startActivityForResult(mpm.createScreenCaptureIntent(), 103);
                   });
@@ -190,7 +193,9 @@ jobs:
                   if (req == 101 && res == RESULT_OK && data != null) {
                       selectedAudioUri = data.getData();
                       if (selectedAudioUri != null) {
-                          getContentResolver().takePersistableUriPermission(selectedAudioUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          try {
+                              getContentResolver().takePersistableUriPermission(selectedAudioUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          } catch (Exception ignored) {}
                           tvFileName.setText(getFileName(selectedAudioUri));
                       }
                   } else if (req == 103 && res == RESULT_OK && data != null) {
@@ -224,6 +229,7 @@ jobs:
 
           import android.app.*;
           import android.content.*;
+          import android.content.pm.ServiceInfo;
           import android.graphics.*;
           import android.graphics.drawable.*;
           import android.hardware.display.*;
@@ -262,6 +268,7 @@ jobs:
               private int videoTrackIndex = -1, audioTrackIndex = -1;
               private final Object muxerLock = new Object();
               private long pauseOffsetUs = 0, pauseStartTimeUs = 0;
+              private long lastVideoPts = 0, lastAudioPts = 0;
               private File tempVideoFile;
               private Handler uiHandler = new Handler(Looper.getMainLooper());
               private Runnable progressUpdater;
@@ -275,10 +282,16 @@ jobs:
                       NotificationChannel ch = new NotificationChannel("REC_CHANNEL", "Recorder", NotificationManager.IMPORTANCE_LOW);
                       getSystemService(NotificationManager.class).createNotificationChannel(ch);
                       Notification notif = new Notification.Builder(this, "REC_CHANNEL")
-                              .setContentTitle("Audio & Screen Recorder")
+                              .setContentTitle("MyAudioPopup Active")
+                              .setContentText("Audio & Screen Recorder चल रहा है")
                               .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                               .build();
-                      startForeground(101, notif);
+
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          startForeground(101, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                      } else {
+                          startForeground(101, notif);
+                      }
 
                       setupOverlayAndStart(
                           intent.getIntExtra("resultCode", Activity.RESULT_CANCELED),
@@ -292,7 +305,18 @@ jobs:
 
               private void setupOverlayAndStart(int resultCode, Intent data, Uri audioUri, int delaySec) {
                   wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-                  mp = MediaPlayer.create(this, audioUri);
+                  try {
+                      mp = new MediaPlayer();
+                      mp.setAudioAttributes(new AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_MEDIA)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                              .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
+                              .build());
+                      mp.setDataSource(this, audioUri);
+                      mp.prepare();
+                  } catch (Exception e) {
+                      mp = MediaPlayer.create(this, audioUri);
+                  }
 
                   rootLayout = new LinearLayout(this);
                   rootLayout.setOrientation(LinearLayout.VERTICAL);
@@ -419,11 +443,12 @@ jobs:
                       if (width > 1080) { height = (int) ((height * (1080f / width)) / 2) * 2; width = 1080; }
 
                       tempVideoFile = new File(getCacheDir(), "temp_rec.mp4");
+                      if (tempVideoFile.exists()) tempVideoFile.delete();
                       muxer = new MediaMuxer(tempVideoFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
                       MediaFormat vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
                       vFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-                      vFormat.setInteger(MediaFormat.KEY_BIT_RATE, 4000000);
+                      vFormat.setInteger(MediaFormat.KEY_BIT_RATE, 3000000);
                       vFormat.setInteger(MediaFormat.KEY_FRAME_RATE, 30);
                       vFormat.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
                       videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
@@ -441,15 +466,16 @@ jobs:
 
                       MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
                       mediaProjection = mpm.getMediaProjection(resultCode, data);
-                                            mediaProjection.registerCallback(new MediaProjection.Callback() { @Override public void onStop() { finishAndSave(false); } }, uiHandler);
-
+                      mediaProjection.registerCallback(new MediaProjection.Callback() {
+                          @Override public void onStop() { finishAndSave(false); }
+                      }, uiHandler);
 
                       AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
                               .addMatchingUsage(AudioAttributes.USAGE_MEDIA).build();
                       AudioFormat audioFormat = new AudioFormat.Builder()
                               .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sampleRate)
                               .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build();
-                      int bufSize = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2;
+                      int bufSize = Math.max(4096, AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2);
                       audioRecord = new AudioRecord.Builder()
                               .setAudioFormat(audioFormat).setBufferSizeInBytes(bufSize)
                               .setAudioPlaybackCaptureConfig(config).build();
@@ -462,27 +488,34 @@ jobs:
                       new Thread(this::drainVideo).start();
                       new Thread(() -> drainAudio(bufSize)).start();
                   } catch (Exception e) {
-                      Toast.makeText(this, "Rec Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                      uiHandler.post(() -> Toast.makeText(getApplicationContext(), "Rec Error: " + e.getMessage(), Toast.LENGTH_LONG).show());
                   }
               }
 
               private void drainVideo() {
                   MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                   while (isRecording) {
-                      int outIndex = videoEncoder.dequeueOutputBuffer(info, 10000);
-                      if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                          synchronized (muxerLock) {
-                              videoTrackIndex = muxer.addTrack(videoEncoder.getOutputFormat());
-                              if (videoTrackIndex != -1 && audioTrackIndex != -1 && !muxerStarted) { muxer.start(); muxerStarted = true; }
+                      try {
+                          int outIndex = videoEncoder.dequeueOutputBuffer(info, 10000);
+                          if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                              synchronized (muxerLock) {
+                                  if (videoTrackIndex == -1) {
+                                      videoTrackIndex = muxer.addTrack(videoEncoder.getOutputFormat());
+                                      if (videoTrackIndex != -1 && audioTrackIndex != -1 && !muxerStarted) { muxer.start(); muxerStarted = true; }
+                                  }
+                              }
+                          } else if (outIndex >= 0) {
+                              ByteBuffer buf = videoEncoder.getOutputBuffer(outIndex);
+                              if (buf != null && info.size > 0 && muxerStarted && !isPaused) {
+                                  long pts = (System.nanoTime() / 1000L) - pauseOffsetUs;
+                                  if (pts <= lastVideoPts) pts = lastVideoPts + 1000L;
+                                  lastVideoPts = pts;
+                                  info.presentationTimeUs = pts;
+                                  synchronized (muxerLock) { muxer.writeSampleData(videoTrackIndex, buf, info); }
+                              }
+                              videoEncoder.releaseOutputBuffer(outIndex, false);
                           }
-                      } else if (outIndex >= 0) {
-                          ByteBuffer buf = videoEncoder.getOutputBuffer(outIndex);
-                          if (buf != null && info.size > 0 && muxerStarted && !isPaused) {
-                              info.presentationTimeUs = (System.nanoTime() / 1000L) - pauseOffsetUs;
-                              synchronized (muxerLock) { muxer.writeSampleData(videoTrackIndex, buf, info); }
-                          }
-                          videoEncoder.releaseOutputBuffer(outIndex, false);
-                      }
+                      } catch (Exception ignored) {}
                   }
               }
 
@@ -490,30 +523,37 @@ jobs:
                   byte[] pcmBuf = new byte[bufSize];
                   MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                   while (isRecording) {
-                      int read = audioRecord.read(pcmBuf, 0, pcmBuf.length);
-                      if (read > 0 && !isPaused) {
-                          int inIndex = audioEncoder.dequeueInputBuffer(10000);
-                          if (inIndex >= 0) {
-                              ByteBuffer inBuf = audioEncoder.getInputBuffer(inIndex);
-                              if (inBuf != null) {
-                                  inBuf.clear(); inBuf.put(pcmBuf, 0, read);
-                                  audioEncoder.queueInputBuffer(inIndex, 0, read, (System.nanoTime() / 1000L) - pauseOffsetUs, 0);
+                      try {
+                          int read = audioRecord.read(pcmBuf, 0, pcmBuf.length);
+                          if (read > 0 && !isPaused) {
+                              int inIndex = audioEncoder.dequeueInputBuffer(10000);
+                              if (inIndex >= 0) {
+                                  ByteBuffer inBuf = audioEncoder.getInputBuffer(inIndex);
+                                  if (inBuf != null) {
+                                      inBuf.clear(); inBuf.put(pcmBuf, 0, read);
+                                      long pts = (System.nanoTime() / 1000L) - pauseOffsetUs;
+                                      if (pts <= lastAudioPts) pts = lastAudioPts + 1000L;
+                                      lastAudioPts = pts;
+                                      audioEncoder.queueInputBuffer(inIndex, 0, read, pts, 0);
+                                  }
                               }
                           }
-                      }
-                      int outIndex = audioEncoder.dequeueOutputBuffer(info, 10000);
-                      if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                          synchronized (muxerLock) {
-                              audioTrackIndex = muxer.addTrack(audioEncoder.getOutputFormat());
-                              if (videoTrackIndex != -1 && audioTrackIndex != -1 && !muxerStarted) { muxer.start(); muxerStarted = true; }
+                          int outIndex = audioEncoder.dequeueOutputBuffer(info, 10000);
+                          if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                              synchronized (muxerLock) {
+                                  if (audioTrackIndex == -1) {
+                                      audioTrackIndex = muxer.addTrack(audioEncoder.getOutputFormat());
+                                      if (videoTrackIndex != -1 && audioTrackIndex != -1 && !muxerStarted) { muxer.start(); muxerStarted = true; }
+                                  }
+                              }
+                          } else if (outIndex >= 0) {
+                              ByteBuffer outBuf = audioEncoder.getOutputBuffer(outIndex);
+                              if (outBuf != null && info.size > 0 && muxerStarted && !isPaused) {
+                                  synchronized (muxerLock) { muxer.writeSampleData(audioTrackIndex, outBuf, info); }
+                              }
+                              audioEncoder.releaseOutputBuffer(outIndex, false);
                           }
-                      } else if (outIndex >= 0) {
-                          ByteBuffer outBuf = audioEncoder.getOutputBuffer(outIndex);
-                          if (outBuf != null && info.size > 0 && muxerStarted && !isPaused) {
-                              synchronized (muxerLock) { muxer.writeSampleData(audioTrackIndex, outBuf, info); }
-                          }
-                          audioEncoder.releaseOutputBuffer(outIndex, false);
-                      }
+                      } catch (Exception ignored) {}
                   }
               }
 
@@ -526,15 +566,17 @@ jobs:
 
                   new Thread(() -> {
                       isRecording = false;
-                      try { Thread.sleep(200); } catch (Exception ignored) {}
+                      try { Thread.sleep(300); } catch (Exception ignored) {}
                       try { if (audioRecord != null) { audioRecord.stop(); audioRecord.release(); } } catch (Exception ignored) {}
                       try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) {}
                       try { if (videoEncoder != null) { videoEncoder.stop(); videoEncoder.release(); } } catch (Exception ignored) {}
                       try { if (audioEncoder != null) { audioEncoder.stop(); audioEncoder.release(); } } catch (Exception ignored) {}
-                      try { if (muxer != null && muxerStarted) { muxer.stop(); muxer.release(); } } catch (Exception ignored) {}
+                      synchronized (muxerLock) {
+                          try { if (muxer != null && muxerStarted) { muxer.stop(); muxer.release(); } } catch (Exception ignored) {}
+                      }
                       try { if (mediaProjection != null) mediaProjection.stop(); } catch (Exception ignored) {}
 
-                      if (saveToGallery && tempVideoFile != null && tempVideoFile.exists()) {
+                      if (saveToGallery && tempVideoFile != null && tempVideoFile.exists() && tempVideoFile.length() > 1024) {
                           String name = "Lecture_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".mp4";
                           ContentValues cv = new ContentValues();
                           cv.put(MediaStore.Video.Media.DISPLAY_NAME, name);
@@ -549,6 +591,8 @@ jobs:
                           }
                           tempVideoFile.delete();
                           uiHandler.post(() -> Toast.makeText(getApplicationContext(), "वीडियो गैलरी (Movies) में सेव हो गई!", Toast.LENGTH_LONG).show());
+                      } else if (saveToGallery) {
+                          uiHandler.post(() -> Toast.makeText(getApplicationContext(), "वीडियो डेटा रिकॉर्ड नहीं हो पाया", Toast.LENGTH_LONG).show());
                       }
                       stopForeground(true);
                       stopSelf();
