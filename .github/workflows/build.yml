@@ -74,8 +74,7 @@ jobs:
           dependencies {
               implementation 'androidx.appcompat:appcompat:1.7.0'
           }
-          एफ
-          
+          EOF
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
@@ -187,8 +186,7 @@ jobs:
                   NotificationChannel ch = new NotificationChannel("REC_CHANNEL", "Recorder Service", NotificationManager.IMPORTANCE_LOW);
                   getSystemService(NotificationManager.class).createNotificationChannel(ch);
               }
-
-              private void setupOverlayAndStart(int resultCode, Intent data, Uri audioUri, int delaySec) {
+                            private void setupOverlayAndStart(int resultCode, Intent data, Uri audioUri, int delaySec) {
                   wm = (WindowManager) getSystemService(WINDOW_SERVICE);
                   mp = MediaPlayer.create(this, audioUri);
 
@@ -224,7 +222,7 @@ jobs:
                   progBar.setLayoutParams(progParams);
 
                   btnRow = new LinearLayout(this);
-                                    btnRow.setOrientation(LinearLayout.VERTICAL);
+                  btnRow.setOrientation(LinearLayout.VERTICAL);
                   btnRow.setGravity(Gravity.CENTER);
 
                   LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(66, 66);
@@ -358,8 +356,7 @@ jobs:
                   }
                   wm.addView(rootLayout, params);
               }
-
-              private Button makeBtn(String txt, int bg, int fg, LinearLayout.LayoutParams lp) {
+                            private Button makeBtn(String txt, int bg, int fg, LinearLayout.LayoutParams lp) {
                   Button b = new Button(this);
                   b.setText(txt); b.setTextSize(11); b.setTextColor(fg);
                   b.setPadding(0,0,0,0); b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
@@ -539,6 +536,7 @@ jobs:
               }
           }
           EOF
+
           cat << 'EOF' > app/src/main/java/com/nishant/audiorecorder/MainActivity.java
           package com.nishant.audiorecorder;
 
@@ -680,4 +678,6 @@ jobs:
         with:
           name: MyAudioScreenRecorder-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
+              
 
