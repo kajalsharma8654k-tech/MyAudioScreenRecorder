@@ -78,6 +78,8 @@ jobs:
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <application
                   android:allowBackup="true"
+                  android:allowAudioPlaybackCapture="true"
+
                   android:label="MyAudioPopup"
                   android:theme="@android:style/Theme.Material.Light.DarkActionBar">
                   <activity
@@ -439,6 +441,8 @@ jobs:
 
                       MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
                       mediaProjection = mpm.getMediaProjection(resultCode, data);
+                                            mediaProjection.registerCallback(new MediaProjection.Callback() { @Override public void onStop() { finishAndSave(false); } }, uiHandler);
+
 
                       AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
                               .addMatchingUsage(AudioAttributes.USAGE_MEDIA).build();
