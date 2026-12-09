@@ -53,7 +53,7 @@ jobs:
           }
           android {
               namespace 'com.nishant.audiorecorder'
-              compileSdk 35
+              compileSdk 36
               defaultConfig {
                   applicationId "com.nishant.audiorecorder"
                   minSdk 29
